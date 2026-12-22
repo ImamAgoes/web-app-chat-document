@@ -7,7 +7,7 @@ A simple document Q&A app. Upload a PDF, Word document, text file, or Markdown f
 - React + Vite
 - Browser-side text extraction with PDF.js and Mammoth
 - Vercel serverless function
-- OpenRouter chat completions (Llama 3.3 70B free model by default)
+- OpenRouter chat completions (OpenRouter's free model router by default)
 
 ## Run locally
 
@@ -36,5 +36,5 @@ Import this repository into Vercel, add `OPENROUTER_API_KEY` as an environment v
 - Extracted document text is sent to the selected model for answering and is not stored by this app.
 - Scanned PDFs without a text layer are not OCR processed.
 - The demo limits extracted text to 100,000 characters per request.
-- OpenRouter's free model availability and rate limits can change; set `OPENROUTER_MODEL` to use a different model.
+- OpenRouter's free model availability and rate limits can change; the default `openrouter/free` router selects an available free chat model. Set `OPENROUTER_MODEL` to use a different model.
 
