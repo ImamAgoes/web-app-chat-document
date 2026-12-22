@@ -42,7 +42,10 @@ const copy = {
     tooLarge: "This demo supports files up to 15 MB.",
     unreadable: "I couldn't read that document.",
     error: "Something went wrong.",
-    connection: "I couldn't connect. Please try again."
+    connection: "I couldn't connect. Please try again.",
+    unexpectedResponse: status => `The chat service returned an unexpected response (HTTP ${status}). Please try again. If it continues, check the Vercel function logs.`,
+    timeout: "The model took too long to respond. Please try again.",
+    requestFailed: "The request could not be completed. Please try again."
   },
   id: {
     tagline: "Ruang kecil untuk dokumen Anda",
@@ -78,7 +81,10 @@ const copy = {
     tooLarge: "Ukuran file demo ini maksimal 15 MB.",
     unreadable: "Dokumen ini tidak dapat dibaca.",
     error: "Terjadi kesalahan.",
-    connection: "Tidak dapat terhubung. Silakan coba lagi."
+    connection: "Tidak dapat terhubung. Silakan coba lagi.",
+    unexpectedResponse: status => `Layanan chat mengirim respons yang tidak terduga (HTTP ${status}). Coba lagi. Jika berulang, periksa log fungsi Vercel.`,
+    timeout: "Model terlalu lama merespons. Silakan coba lagi.",
+    requestFailed: "Permintaan tidak dapat diproses. Silakan coba lagi."
   }
 };
 
@@ -195,18 +201,30 @@ function App() {
     setMessages(current => [...current, { role: "user", text: prompt }]);
     setBusy(true);
     setNotice("");
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 27000);
     try {
       const response = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ documentText, question: prompt, language })
+        body: JSON.stringify({ documentText, question: prompt, language }),
+        signal: controller.signal
       });
-      const result = await response.json();
+      const raw = await response.text();
+      let result;
+      try {
+        result = raw ? JSON.parse(raw) : {};
+      } catch {
+        throw new Error(t.unexpectedResponse(response.status));
+      }
       if (!response.ok) throw new Error(result.error || t.error);
+      if (typeof result.answer !== "string") throw new Error(t.unexpectedResponse(response.status));
       setMessages(current => [...current, { role: "assistant", text: result.answer }]);
     } catch (error) {
-      setMessages(current => [...current, { role: "assistant", text: error.message || t.connection }]);
+      const message = error.name === "AbortError" ? t.timeout : error.message || t.requestFailed;
+      setMessages(current => [...current, { role: "assistant", text: message }]);
     } finally {
+      window.clearTimeout(timeoutId);
       setBusy(false);
       requestAnimationFrame(() => endRef.current?.scrollIntoView({ behavior: "smooth" }));
     }
