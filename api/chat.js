@@ -26,7 +26,7 @@ export default async function handler(request, response) {
         "X-Title": "folio document chat"
       },
       body: JSON.stringify({
-        model: process.env.OPENROUTER_MODEL || "meta-llama/llama-3.3-70b-instruct:free",
+        model: process.env.OPENROUTER_MODEL || "openrouter/free",
         temperature: 0.2,
         messages: [
           {
