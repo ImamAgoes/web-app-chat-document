@@ -87,14 +87,15 @@ The npm run dev command starts Vite for front-end-only work. The /api/chat serve
 
 No database, account system, or persistent document storage is included.
 
-## Deploy on Vercel
+## Programming languages and file formats
 
-1. Import ImamAgoes/web-app-chat-document into Vercel.
-2. In the Vercel project settings, add OPENROUTER_API_KEY as an environment variable for the environments you use.
-3. Optionally add OPENROUTER_MODEL. If omitted, folio uses openrouter/free.
-4. Deploy or redeploy the project.
+- **JavaScript (ES modules):** application logic in the browser and the Vercel API function.
+- **JSX:** React component markup, written in JavaScript in src/main.jsx.
+- **CSS:** layout, typography, responsive behavior, and light/dark theme styles in src/styles.css.
+- **HTML:** the page shell and application mount point in index.html.
+- **JSON:** project and deployment configuration such as package.json and vercel.json. JSON is a data format, not a programming language.
 
-GitHub pushes can trigger a Vercel deployment when the repository is connected to the project.
+The project does not use Python.
 
 ## Important notes
 
