@@ -52,6 +52,7 @@ function App() {
   const [question, setQuestion] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const [dragActive, setDragActive] = useState(false);
 
   async function selectFile(file) {
     if (!file) return;
@@ -77,6 +78,23 @@ function App() {
       setDocument(null);
       setNotice(error.message || "I couldn't read that document.");
     }
+  }
+
+  function handleDragOver(event) {
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+    setDragActive(true);
+  }
+
+  function handleDragLeave(event) {
+    event.preventDefault();
+    if (!event.currentTarget.contains(event.relatedTarget)) setDragActive(false);
+  }
+
+  function handleDrop(event) {
+    event.preventDefault();
+    setDragActive(false);
+    selectFile(event.dataTransfer.files?.[0]);
   }
 
   async function ask(event) {
@@ -139,9 +157,9 @@ function App() {
 
         {notice && <p className="notice" role="alert">{notice}</p>}
 
-        {!document && <button className="upload-area" onClick={() => inputRef.current?.click()}>
+        {!document && <button className={`upload-area ${dragActive ? "drag-active" : ""}`} onClick={() => inputRef.current?.click()} onDragOver={handleDragOver} onDragLeave={handleDragLeave} onDrop={handleDrop} aria-label="Choose or drop a document">
           <span className="upload-icon"><Icon name="upload" size={20} /></span>
-          <span className="upload-copy"><strong>Choose a document</strong><span>PDF, DOCX, TXT, or MD · up to 15 MB</span></span>
+          <span className="upload-copy"><strong>{dragActive ? "Drop your document here" : "Choose or drop a document"}</strong><span>PDF, DOCX, TXT, or MD · up to 15 MB</span></span>
           <span className="upload-arrow">↗</span>
         </button>}
 
