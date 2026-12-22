@@ -1,6 +1,7 @@
 # folio
 
 A simple document Q&A app. Upload a PDF, Word document, text file, or Markdown file and ask questions grounded in its contents.
+The interface includes English and Bahasa Indonesia options plus a light/dark theme switcher. Both preferences stay saved in the browser.
 
 ## Stack
 
