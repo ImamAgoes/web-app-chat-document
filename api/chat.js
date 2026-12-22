@@ -12,7 +12,7 @@ export default async function handler(request, response) {
   if (typeof documentText !== "string" || typeof question !== "string" || !question.trim()) {
     return response.status(400).json({ error: "Add a document and a question first." });
   }
-  if (documentText.length > 100000) {
+  if (documentText.length > 110000) {
     return response.status(413).json({ error: "This document is too long for the demo. Try a shorter document." });
   }
 
