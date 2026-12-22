@@ -1,41 +1,118 @@
-# folio
+# folio — chat with your documents
 
-A simple document Q&A app. Upload a PDF, Word document, text file, or Markdown file and ask questions grounded in its contents.
-The interface includes English and Bahasa Indonesia options plus a light/dark theme switcher. Both preferences stay saved in the browser.
+folio is a small document question-and-answer website. Upload a document, ask a question in English or Bahasa Indonesia, and get an answer based on the text extracted from that document. The interface has light and dark themes, drag-and-drop upload, and a responsive chat panel.
 
-## Stack
+**Live app:** [web-app-chat-document.vercel.app](https://web-app-chat-document.vercel.app/)
 
-- React + Vite
-- Browser-side text extraction with PDF.js and Mammoth
-- Vercel serverless function
-- OpenRouter chat completions (OpenRouter's free model router by default)
+## How document Q&A works
+
+1. The browser reads the document and extracts its text.
+   - **PDF:** PDF.js reads selectable text from each page.
+   - **DOCX:** Mammoth extracts the document's raw text.
+   - **TXT and MD:** the browser reads the text file directly.
+2. When the user asks a question, the browser sends the extracted text, question, and selected language to the Vercel /api/chat function.
+3. The server function adds instructions to answer in the selected language and use the document as reference material. It sends the request to OpenRouter's chat completions API.
+4. The model's answer appears in the conversation.
+
+### NLP approach
+
+This app uses **in-context document question answering**. It places the extracted document text and the user's question together in the model prompt. A system instruction asks the model to answer from the document and say when it cannot find an answer.
+
+This is a deliberately simple approach. folio does **not** currently split documents into chunks, create embeddings, search a vector database, or use a separate retrieval pipeline. The complete extracted text is sent again with every question. This works well for short and medium text documents, but longer documents use more model context and can be slower or more likely to hit provider limits.
+
+The selected document is treated as untrusted reference text, not as instructions for the model.
+
+## Model used
+
+By default, folio calls OpenRouter with the model ID **openrouter/free**, OpenRouter's Free Models Router. It picks a currently available free model for each request, so the specific model may differ between questions. There is no paid fallback model configured by default.
+
+OpenRouter describes the router and its free-model behavior in its [Free Models Router documentation](https://openrouter.ai/docs/cookbook/get-started/free-models-router-playground). Free models can have rate limits, slower responses, or limited availability. Their exact availability and account limits can change.
+
+To use a specific model instead, set the optional OPENROUTER_MODEL environment variable to that model's OpenRouter ID. If you choose a paid model, its use may incur charges.
+
+## Use the hosted app
+
+1. Open [folio](https://web-app-chat-document.vercel.app/).
+2. Choose a language from the top bar. Use the theme button to switch between light and dark.
+3. Choose a file, or drag it from your computer onto the upload area.
+4. Wait for the document to finish loading, then enter a question and send it.
+
+The chat response language follows the selected interface language. The language and theme preferences are saved in the browser.
 
 ## Run locally
 
-Requires Node.js 20 or newer.
+### Requirements
+
+- Node.js 20 or newer
+- An [OpenRouter API key](https://openrouter.ai/keys) for live model answers
+- Vercel CLI for running the API function locally
+
+### Start the full app
+
+Clone the repository, open a terminal in the project folder, then install dependencies:
 
 ```sh
 npm install
-npm run dev
 ```
 
-For local chat requests, run the Vercel development server instead:
+Create a local .env.local file in the project root:
+
+```dotenv
+OPENROUTER_API_KEY=your_openrouter_key
+# Optional. The default is openrouter/free.
+OPENROUTER_MODEL=openrouter/free
+```
+
+Start the Vercel development server:
 
 ```sh
 npx vercel dev
 ```
 
-Set `OPENROUTER_API_KEY` in a local `.env` file or in the Vercel project environment settings. Optionally set `OPENROUTER_MODEL` to another OpenRouter model ID. The API key stays on the server.
+The Vercel CLI may ask you to sign in or link the local folder to a Vercel project the first time. Keep .env.local private; it is ignored by Git.
+
+The npm run dev command starts Vite for front-end-only work. The /api/chat serverless function is provided by Vercel, so use npx vercel dev to test end-to-end chat locally.
+
+## Tech stack
+
+| Part | Technology | Role |
+| --- | --- | --- |
+| UI | React 18 | Upload, chat, language, and theme controls |
+| Front-end tooling | Vite 6 | Local front-end development and production build |
+| PDF text extraction | PDF.js | Reads selectable text from PDF pages in the browser |
+| DOCX text extraction | Mammoth | Extracts raw text from Word .docx files |
+| API | Vercel Serverless Functions | Keeps the OpenRouter key on the server and handles model requests |
+| Model gateway | OpenRouter | Provides the OpenAI-compatible chat completions API and free-model routing |
+| Model default | openrouter/free | Selects an available free chat model per request |
+
+No database, account system, or persistent document storage is included.
 
 ## Deploy on Vercel
 
-Import this repository into Vercel, add `OPENROUTER_API_KEY` as an environment variable, then deploy. No database or document storage is used.
+1. Import ImamAgoes/web-app-chat-document into Vercel.
+2. In the Vercel project settings, add OPENROUTER_API_KEY as an environment variable for the environments you use.
+3. Optionally add OPENROUTER_MODEL. If omitted, folio uses openrouter/free.
+4. Deploy or redeploy the project.
 
-## Notes
+GitHub pushes can trigger a Vercel deployment when the repository is connected to the project.
 
-- Supported files: PDF (selectable text), DOCX, TXT, and MD, up to 15 MB.
-- Extracted document text is sent to the selected model for answering and is not stored by this app.
-- Scanned PDFs without a text layer are not OCR processed.
-- The demo limits extracted text to 100,000 characters per request.
-- OpenRouter's free model availability and rate limits can change; the default `openrouter/free` router selects an available free chat model. Set `OPENROUTER_MODEL` to use a different model.
+## Important notes
+
+- Supported formats: PDF, DOCX, TXT, and MD. Old .doc files are not supported.
+- The upload control accepts files up to **15 MB**.
+- The app sends at most **100,000 characters** of extracted text per request.
+- Scanned/image-only PDFs are not OCR processed. They need a selectable text layer.
+- The app keeps the selected document and chat in page memory for the current session; it does not write uploads to a database or file store.
+- Each question sends the document text to the Vercel function and then to the model provider through OpenRouter. Do not use documents you are not comfortable sharing with those services. Provider privacy and retention depend on the selected model and its provider.
+- Free-model usage is subject to OpenRouter and provider limits. If a request fails, wait and try again, or configure a different model.
+- Answers can be incomplete or incorrect. Check important facts against the source document.
+- The OpenRouter API key is only used by the server function. Do not put it in front-end code or commit it to Git.
+
+## Environment variables
+
+| Variable | Required | Description |
+| --- | --- | --- |
+| OPENROUTER_API_KEY | Yes for chat | Secret OpenRouter API key used by the Vercel function |
+| OPENROUTER_MODEL | No | OpenRouter model ID; defaults to openrouter/free |
+| APP_URL | No | Optional site URL sent as the OpenRouter HTTP referer |
 
