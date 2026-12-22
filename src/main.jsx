@@ -20,12 +20,17 @@ const copy = {
     conversation: "Your conversation",
     grounded: "Grounded in your document",
     welcome: "Hi there. Upload a document and ask me anything about it. I’ll keep my answers grounded in what you share.",
-    ready: name => `“${name}” is ready. What would you like to know?`,
+    ready: name => `${name} is ready. What would you like to know?`,
     remove: "Remove document",
-    supported: "PDF, DOCX, TXT, or MD · up to 15 MB",
+    removeAll: "Remove all documents",
+    supported: "PDF, DOCX, TXT, or MD · up to 15 MB each",
     choose: "Choose or drop a document",
     drop: "Drop your document here",
-    replace: "Replace document",
+    addDocument: "Add document",
+    documentCount: count => `${count}/3 documents`,
+    totalLimit: "Together, extracted document text must be 100,000 characters or less.",
+    tooMany: "You can add up to 3 documents.",
+    loading: "Reading documents…",
     askPlaceholder: "Ask anything about your document…",
     uploadFirst: "Upload a document to get started…",
     send: "Send question",
@@ -45,7 +50,16 @@ const copy = {
     connection: "I couldn't connect. Please try again.",
     unexpectedResponse: status => `The chat service returned an unexpected response (HTTP ${status}). Please try again. If it continues, check the Vercel function logs.`,
     timeout: "The model took too long to respond. Please try again.",
-    requestFailed: "The request could not be completed. Please try again."
+    requestFailed: "The request could not be completed. Please try again.",
+    checkAnswer: "Check latest answer",
+    checkingAnswer: "Checking answer…",
+    evaluationTitle: "Answer check",
+    aiEstimate: "AI estimate · not a verified accuracy score",
+    groundedness: "Document support",
+    relevance: "Question relevance",
+    completeness: "Completeness",
+    evaluationFailed: "Could not check this answer. Please try again.",
+    evaluationUnexpected: status => `The checker returned an unexpected response (HTTP ${status}). Please try again.`
   },
   id: {
     tagline: "Ruang kecil untuk dokumen Anda",
@@ -59,12 +73,17 @@ const copy = {
     conversation: "Percakapan Anda",
     grounded: "Berdasarkan dokumen Anda",
     welcome: "Halo. Unggah dokumen dan tanyakan apa saja. Jawaban saya akan merujuk pada isi dokumen Anda.",
-    ready: name => `“${name}” siap. Apa yang ingin Anda ketahui?`,
+    ready: name => `${name} siap. Apa yang ingin Anda ketahui?`,
     remove: "Hapus dokumen",
-    supported: "PDF, DOCX, TXT, atau MD · maks. 15 MB",
+    removeAll: "Hapus semua dokumen",
+    supported: "PDF, DOCX, TXT, atau MD · maks. 15 MB per file",
     choose: "Pilih atau jatuhkan dokumen",
     drop: "Jatuhkan dokumen di sini",
-    replace: "Ganti dokumen",
+    addDocument: "Tambah dokumen",
+    documentCount: count => `${count}/3 dokumen`,
+    totalLimit: "Total teks dokumen maksimal 100.000 karakter.",
+    tooMany: "Anda dapat menambahkan maksimal 3 dokumen.",
+    loading: "Membaca dokumen…",
     askPlaceholder: "Tanyakan apa saja tentang dokumen…",
     uploadFirst: "Unggah dokumen untuk memulai…",
     send: "Kirim pertanyaan",
@@ -84,7 +103,16 @@ const copy = {
     connection: "Tidak dapat terhubung. Silakan coba lagi.",
     unexpectedResponse: status => `Layanan chat mengirim respons yang tidak terduga (HTTP ${status}). Coba lagi. Jika berulang, periksa log fungsi Vercel.`,
     timeout: "Model terlalu lama merespons. Silakan coba lagi.",
-    requestFailed: "Permintaan tidak dapat diproses. Silakan coba lagi."
+    requestFailed: "Permintaan tidak dapat diproses. Silakan coba lagi.",
+    checkAnswer: "Periksa jawaban terakhir",
+    checkingAnswer: "Memeriksa jawaban…",
+    evaluationTitle: "Pemeriksaan jawaban",
+    aiEstimate: "Perkiraan AI · bukan skor akurasi terverifikasi",
+    groundedness: "Dukungan dokumen",
+    relevance: "Relevansi pertanyaan",
+    completeness: "Kelengkapan",
+    evaluationFailed: "Jawaban tidak dapat diperiksa. Silakan coba lagi.",
+    evaluationUnexpected: status => `Pemeriksa mengirim respons tak terduga (HTTP ${status}). Silakan coba lagi.`
   }
 };
 
@@ -127,13 +155,18 @@ function App() {
   const [language, setLanguage] = useState(() => localStorage.getItem("folio-language") || "en");
   const [theme, setTheme] = useState(() => localStorage.getItem("folio-theme") || "light");
   const t = copy[language] || copy.en;
-  const [document, setDocument] = useState(null);
-  const [documentText, setDocumentText] = useState("");
+  const [documents, setDocuments] = useState([]);
   const [messages, setMessages] = useState([{ role: "assistant", text: (copy[language] || copy.en).welcome }]);
   const [question, setQuestion] = useState("");
   const [busy, setBusy] = useState(false);
+  const [readingDocuments, setReadingDocuments] = useState(false);
+  const [checkingAnswer, setCheckingAnswer] = useState(false);
+  const [lastTurn, setLastTurn] = useState(null);
+  const [evaluation, setEvaluation] = useState(null);
+  const [evaluationError, setEvaluationError] = useState("");
   const [notice, setNotice] = useState("");
   const [dragActive, setDragActive] = useState(false);
+  const documentText = documents.map((item, index) => `DOCUMENT ${index + 1}: ${item.name}\n${item.text}`).join("\n\n");
 
   useEffect(() => {
     localStorage.setItem("folio-language", language);
@@ -146,34 +179,63 @@ function App() {
     setMessages(current => {
       if (current.length !== 1 || current[0].role !== "assistant") return current;
       const nextCopy = copy[nextLanguage] || copy.en;
-      return [{ role: "assistant", text: document ? nextCopy.ready(document.name) : nextCopy.welcome }];
+      return [{ role: "assistant", text: documents.length ? nextCopy.ready(documents.map(item => item.name).join(", ")) : nextCopy.welcome }];
     });
   }
 
-  async function selectFile(file) {
-    if (!file) return;
-    const extension = file.name.split(".").pop().toLowerCase();
-    if (!["pdf", "docx", "txt", "md"].includes(extension)) {
+  async function selectFiles(fileList) {
+    const files = Array.from(fileList || []);
+    if (!files.length || readingDocuments) return;
+    if (documents.length + files.length > 3) {
+      setNotice(t.tooMany);
+      return;
+    }
+    if (files.some(file => !["pdf", "docx", "txt", "md"].includes(file.name.split(".").pop().toLowerCase()))) {
       setNotice(t.unsupported);
       return;
     }
-    if (file.size > 15 * 1024 * 1024) {
+    if (files.some(file => file.size > 15 * 1024 * 1024)) {
       setNotice(t.tooLarge);
       return;
     }
     setNotice("");
-    setDocument({ name: file.name, size: file.size });
-    setDocumentText("");
-    setMessages([{ role: "assistant", text: t.welcome }]);
+    setReadingDocuments(true);
     try {
-      const text = await extractText(file);
-      if (!text.trim()) throw new Error("No selectable text was found in this file.");
-      setDocumentText(text.slice(0, 100000));
-      setMessages([{ role: "assistant", text: t.ready(file.name) }]);
+      const additions = await Promise.all(files.map(async file => {
+        const text = await extractText(file);
+        if (!text.trim()) throw new Error("No selectable text was found in one of the files.");
+        return { name: file.name, size: file.size, text };
+      }));
+      const totalChars = documents.reduce((sum, item) => sum + item.text.length, 0) + additions.reduce((sum, item) => sum + item.text.length, 0);
+      if (totalChars > 100000) throw new Error(t.totalLimit);
+      const nextDocuments = [...documents, ...additions];
+      setDocuments(nextDocuments);
+      setMessages([{ role: "assistant", text: t.ready(additions.map(item => item.name).join(", ")) }]);
+      setLastTurn(null);
+      setEvaluation(null);
+      setEvaluationError("");
     } catch (error) {
-      setDocument(null);
-      setNotice(error.message === "No selectable text was found in this file." ? t.unreadable : error.message || t.unreadable);
+      setNotice(error.message?.startsWith("No selectable text") ? t.unreadable : error.message || t.unreadable);
+    } finally {
+      setReadingDocuments(false);
     }
+  }
+
+  function removeDocument(index) {
+    const nextDocuments = documents.filter((_, itemIndex) => itemIndex !== index);
+    setDocuments(nextDocuments);
+    setMessages([{ role: "assistant", text: nextDocuments.length ? t.ready(nextDocuments.map(item => item.name).join(", ")) : t.welcome }]);
+    setLastTurn(null);
+    setEvaluation(null);
+    setEvaluationError("");
+  }
+
+  function removeAllDocuments() {
+    setDocuments([]);
+    setMessages([{ role: "assistant", text: t.welcome }]);
+    setLastTurn(null);
+    setEvaluation(null);
+    setEvaluationError("");
   }
 
   function handleDragOver(event) {
@@ -190,7 +252,7 @@ function App() {
   function handleDrop(event) {
     event.preventDefault();
     setDragActive(false);
-    selectFile(event.dataTransfer.files?.[0]);
+    selectFiles(event.dataTransfer.files);
   }
 
   async function ask(event) {
@@ -199,6 +261,9 @@ function App() {
     if (!prompt || busy || !documentText) return;
     setQuestion("");
     setMessages(current => [...current, { role: "user", text: prompt }]);
+    setLastTurn(null);
+    setEvaluation(null);
+    setEvaluationError("");
     setBusy(true);
     setNotice("");
     const controller = new AbortController();
@@ -220,6 +285,7 @@ function App() {
       if (!response.ok) throw new Error(result.error || t.error);
       if (typeof result.answer !== "string") throw new Error(t.unexpectedResponse(response.status));
       setMessages(current => [...current, { role: "assistant", text: result.answer }]);
+      setLastTurn({ question: prompt, answer: result.answer });
     } catch (error) {
       const message = error.name === "AbortError" ? t.timeout : error.message || t.requestFailed;
       setMessages(current => [...current, { role: "assistant", text: message }]);
@@ -230,7 +296,39 @@ function App() {
     }
   }
 
-  const fileSize = document ? (document.size < 1024 * 1024 ? `${Math.max(1, Math.round(document.size / 1024))} KB` : `${(document.size / 1024 / 1024).toFixed(1)} MB`) : "";
+  async function validateLatestAnswer() {
+    if (!lastTurn || checkingAnswer || !documentText) return;
+    setCheckingAnswer(true);
+    setEvaluation(null);
+    setEvaluationError("");
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 27000);
+    try {
+      const response = await fetch("/api/validate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ documentText, question: lastTurn.question, answer: lastTurn.answer, language }),
+        signal: controller.signal
+      });
+      const raw = await response.text();
+      let result;
+      try {
+        result = raw ? JSON.parse(raw) : {};
+      } catch {
+        throw new Error(t.evaluationUnexpected(response.status));
+      }
+      if (!response.ok) throw new Error(result.error || t.evaluationFailed);
+      if (!result.evaluation) throw new Error(t.evaluationUnexpected(response.status));
+      setEvaluation(result.evaluation);
+    } catch (error) {
+      setEvaluationError(error.name === "AbortError" ? t.timeout : error.message || t.evaluationFailed);
+    } finally {
+      window.clearTimeout(timeoutId);
+      setCheckingAnswer(false);
+    }
+  }
+
+  const fileSize = size => size < 1024 * 1024 ? `${Math.max(1, Math.round(size / 1024))} KB` : `${(size / 1024 / 1024).toFixed(1)} MB`;
 
   return <main className="app-shell">
     <header className="topbar">
@@ -258,13 +356,13 @@ function App() {
         <p className="intro-copy">{t.introTop}<br className="desktop-break" /> {t.introBottom}</p>
       </div>
 
-      <section className="chat-card" aria-label="Document chat">
+      <section className={`chat-card ${dragActive ? "drag-active" : ""}`} aria-label="Document chat" onDragOver={handleDragOver} onDragLeave={handleDragLeave} onDrop={handleDrop}>
         <div className="chat-header">
           <div className="chat-title"><span className="ai-icon"><Icon name="sparkle" size={17} /></span><div><strong>{t.conversation}</strong><span>{t.grounded}</span></div></div>
-          {document && <button className="remove-file" onClick={() => { setDocument(null); setDocumentText(""); setMessages([{ role: "assistant", text: t.welcome }]); }} aria-label={t.remove}><Icon name="close" size={16} /></button>}
+          {documents.length > 0 && <button className="remove-file" onClick={removeAllDocuments} aria-label={t.removeAll}><Icon name="close" size={16} /></button>}
         </div>
 
-        {document && <div className="file-chip"><span className="file-chip-icon"><Icon name="file" size={16} /></span><span className="file-chip-name">{document.name}</span><span className="file-chip-size">{fileSize}</span><span className="file-ready"><Icon name="check" size={14} /></span></div>}
+        {documents.length > 0 && <div className="file-list">{documents.map((item, index) => <div className="file-chip" key={`${item.name}-${index}`}><span className="file-chip-icon"><Icon name="file" size={16} /></span><span className="file-chip-name">{item.name}</span><span className="file-chip-size">{fileSize(item.size)}</span><span className="file-ready"><Icon name="check" size={14} /></span><button className="file-remove" onClick={() => removeDocument(index)} aria-label={`${t.remove}: ${item.name}`}><Icon name="close" size={14} /></button></div>)}</div>}
 
         <div className="messages" aria-live="polite">
           {messages.map((message, index) => <div className={`message-row ${message.role}`} key={index}>
@@ -277,24 +375,36 @@ function App() {
 
         {notice && <p className="notice" role="alert">{notice}</p>}
 
-        {!document && <button className={`upload-area ${dragActive ? "drag-active" : ""}`} onClick={() => inputRef.current?.click()} onDragOver={handleDragOver} onDragLeave={handleDragLeave} onDrop={handleDrop} aria-label={t.choose}>
+        {documents.length === 0 && <button className={`upload-area ${dragActive ? "drag-active" : ""}`} onClick={() => inputRef.current?.click()} aria-label={t.choose}>
           <span className="upload-icon"><Icon name="upload" size={20} /></span>
-          <span className="upload-copy"><strong>{dragActive ? t.drop : t.choose}</strong><span>{t.supported}</span></span>
+          <span className="upload-copy"><strong>{dragActive ? t.drop : t.choose}</strong><span>{t.supported} · {t.documentCount(documents.length)}</span></span>
           <span className="upload-arrow">↗</span>
         </button>}
 
-        {document && <button className="add-another" onClick={() => inputRef.current?.click()}><Icon name="upload" size={15} /> {t.replace}</button>}
+        {documents.length > 0 && <button className="add-another" onClick={() => inputRef.current?.click()} disabled={documents.length >= 3 || readingDocuments}><Icon name="upload" size={15} /> {t.addDocument} · {t.documentCount(documents.length)}</button>}
         <form className="composer" onSubmit={ask}>
-          <input value={question} onChange={event => setQuestion(event.target.value)} placeholder={documentText ? t.askPlaceholder : t.uploadFirst} disabled={!documentText || busy} aria-label={t.askPlaceholder} />
-          <button className="send-button" disabled={!question.trim() || !documentText || busy} aria-label={t.send}><Icon name="send" size={17} /></button>
+          <input value={question} onChange={event => setQuestion(event.target.value)} placeholder={documentText ? t.askPlaceholder : readingDocuments ? t.loading : t.uploadFirst} disabled={!documentText || busy || readingDocuments} aria-label={t.askPlaceholder} />
+          <button className="send-button" disabled={!question.trim() || !documentText || busy || readingDocuments} aria-label={t.send}><Icon name="send" size={17} /></button>
         </form>
         <div className="privacy-note"><span className="tiny-lock">✳</span> {t.privacy}</div>
       </section>
 
+      <div className="validation-area">
+        {lastTurn && <button className="validate-button" onClick={validateLatestAnswer} disabled={checkingAnswer || busy}><Icon name="check" size={16} />{checkingAnswer ? t.checkingAnswer : t.checkAnswer}</button>}
+        {evaluationError && <p className="validation-error" role="alert">{evaluationError}</p>}
+        {evaluation && <section className="evaluation-card" aria-live="polite">
+          <div className="evaluation-heading"><strong>{t.evaluationTitle}</strong><span>{t.aiEstimate}</span></div>
+          <div className="evaluation-metrics">
+            {[[t.groundedness, evaluation.groundedness], [t.relevance, evaluation.relevance], [t.completeness, evaluation.completeness]].map(([label, score]) => <div className="metric" key={label}><div><span>{label}</span><strong>{score}/100</strong></div><div className="metric-track"><span style={{ width: `${score}%` }} /></div></div>)}
+          </div>
+          <p className="evaluation-explanation">{evaluation.explanation}</p>
+        </section>}
+      </div>
+
       <div className="hint-row"><span className="hint-label">{t.tryAsking}</span><button onClick={() => setQuestion(t.summary)}>“{t.summary}”</button><span className="hint-divider">·</span><button onClick={() => setQuestion(t.attention)}>“{t.attention}”</button></div>
     </section>
     <footer className="footer"><span>{t.made}</span><span>{t.models} <span className="footer-spark">✳</span></span></footer>
-    <input ref={inputRef} className="hidden-input" type="file" accept=".pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown" onChange={event => { selectFile(event.target.files?.[0]); event.target.value = ""; }} />
+    <input ref={inputRef} className="hidden-input" type="file" multiple accept=".pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown" onChange={event => { selectFiles(event.target.files); event.target.value = ""; }} />
   </main>;
 }
 
