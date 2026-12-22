@@ -16,8 +16,11 @@ export default async function handler(request, response) {
     return response.status(413).json({ error: "This document is too long for the demo. Try a shorter document." });
   }
 
+  let timeoutId;
   try {
     const responseLanguage = language === "id" ? "Indonesian" : "English";
+    const controller = new AbortController();
+    timeoutId = setTimeout(() => controller.abort(), 25000);
     const upstream = await fetch("https://openrouter.ai/api/v1/chat/completions", {
       method: "POST",
       headers: {
@@ -39,15 +42,28 @@ export default async function handler(request, response) {
             content: `DOCUMENT\n---\n${documentText}\n---\n\nQUESTION\n${question.trim()}`
           }
         ]
-      })
+      }),
+      signal: controller.signal
     });
-    const result = await upstream.json();
+    const raw = await upstream.text();
+    clearTimeout(timeoutId);
+    let result;
+    try {
+      result = raw ? JSON.parse(raw) : {};
+    } catch {
+      return response.status(502).json({ error: `OpenRouter returned an unexpected response (HTTP ${upstream.status}). Please try again.` });
+    }
     if (!upstream.ok) {
       return response.status(502).json({ error: result?.error?.message || "The model could not answer just now." });
     }
     return response.status(200).json({ answer: result.choices?.[0]?.message?.content || "I couldn't get a response. Please try again." });
-  } catch {
+  } catch (error) {
+    if (error?.name === "AbortError") {
+      return response.status(504).json({ error: "The model took too long to respond. Please try again." });
+    }
     return response.status(502).json({ error: "Could not reach the model. Please try again." });
+  } finally {
+    clearTimeout(timeoutId);
   }
 }
 
